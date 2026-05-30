@@ -94,7 +94,7 @@ jobs:
           # uninstaller (NOT Squirrel's Update.exe), and run it silently.
           $e = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
             ForEach-Object { Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue } |
-            Where-Object { $_.DisplayName -eq 'OpenSwarm' -and $_.UninstallString -and ($_.UninstallString -notmatch 'Update\.exe') } |
+            Where-Object { $_.DisplayName -like 'OpenSwarm*' -and $_.UninstallString -and ($_.UninstallString -notmatch 'Update\.exe') } |
             Select-Object -First 1
           if (-not $e) {
             Write-Host "Uninstall entries:"; Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | ForEach-Object { (Get-ItemProperty $_.PSPath).DisplayName + ' :: ' + (Get-ItemProperty $_.PSPath).UninstallString }
