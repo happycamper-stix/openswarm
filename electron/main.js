@@ -1308,16 +1308,21 @@ function setupAutoUpdater() {
     autoUpdater.allowDowngrade = true;
   }
 
+  // electron-updater (Mac) passes an info object ({version,...}); the built-in
+  // Windows autoUpdater (Squirrel) fires update-available/-not-available with NO
+  // args and update-downloaded with positional (event, releaseNotes, releaseName,
+  // releaseDate, updateURL). Normalize so these handlers work for both.
   autoUpdater.on('update-available', (info) => {
-    console.log(`Update available: ${info.version}`);
-    cachedUpdateStatus = { status: 'available', info, error: null };
-    sendToRenderer('update-available', info);
+    const norm = info && info.version ? info : { version: '' };
+    console.log(`Update available: ${norm.version || '(version not reported by Squirrel)'}`);
+    cachedUpdateStatus = { status: 'available', info: norm, error: null };
+    sendToRenderer('update-available', norm);
   });
 
   autoUpdater.on('update-not-available', (info) => {
     console.log('App is up to date');
-    cachedUpdateStatus = { status: 'not-available', info, error: null };
-    sendToRenderer('update-not-available', info);
+    cachedUpdateStatus = { status: 'not-available', info: info || {}, error: null };
+    sendToRenderer('update-not-available', info || {});
   });
 
   autoUpdater.on('download-progress', (progress) => {
@@ -1325,10 +1330,12 @@ function setupAutoUpdater() {
     sendToRenderer('download-progress', progress);
   });
 
-  autoUpdater.on('update-downloaded', (info) => {
-    console.log(`Update downloaded: ${info.version}`);
-    cachedUpdateStatus = { status: 'downloaded', info, error: null };
-    sendToRenderer('update-downloaded', info);
+  autoUpdater.on('update-downloaded', (info, releaseNotes, releaseName) => {
+    const version = (info && info.version) || releaseName || '';
+    console.log(`Update downloaded: ${version || '(ready to install)'}`);
+    const norm = info && info.version ? info : { version };
+    cachedUpdateStatus = { status: 'downloaded', info: norm, error: null };
+    sendToRenderer('update-downloaded', norm);
   });
 
   autoUpdater.on('error', (err) => {
