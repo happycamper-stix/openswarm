@@ -1343,17 +1343,22 @@ function setupAutoUpdater() {
     sendToRenderer('update-error', friendly);
   });
 
-  autoUpdater.checkForUpdates().catch((err) => {
-    console.log('Update check skipped:', err.message);
-  });
+  // electron-updater's checkForUpdates() returns a promise; the built-in Windows
+  // autoUpdater (Squirrel) returns nothing and reports via events, so a bare
+  // .catch() on it throws. Guard the call so both updaters work.
+  const _runUpdateCheck = (label) => {
+    try {
+      const p = autoUpdater.checkForUpdates();
+      if (p && typeof p.catch === 'function') p.catch((err) => console.log(`${label}:`, err && err.message));
+    } catch (err) {
+      console.log(`${label} threw:`, err && err.message);
+    }
+  };
+  _runUpdateCheck('Update check skipped');
 
   // Always-on users (lid never closes) miss the once-at-startup check
   // above. Re-check every 4h; coalesces if a download is already cached.
-  setInterval(() => {
-    autoUpdater.checkForUpdates().catch((err) => {
-      console.log('Periodic update check failed:', err.message);
-    });
-  }, 4 * 60 * 60 * 1000);
+  setInterval(() => _runUpdateCheck('Periodic update check failed'), 4 * 60 * 60 * 1000);
 }
 
 function killBackend() {
@@ -1994,6 +1999,12 @@ ipcMain.handle('check-for-updates', async () => {
     return { success: false, error: 'Not packaged' };
   }
   try {
+    // Built-in Windows autoUpdater (Squirrel) returns nothing and reports via
+    // update-available / update-not-available events, so don't expect a result.
+    if (isSquirrelUpdater) {
+      autoUpdater.checkForUpdates();
+      return { success: true };
+    }
     const result = await autoUpdater.checkForUpdates();
     if (!result) {
       sendToRenderer('update-error', 'Unable to check for updates.');
