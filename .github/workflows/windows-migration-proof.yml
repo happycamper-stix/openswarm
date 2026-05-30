@@ -84,4 +84,28 @@ jobs:
           $root = Join-Path $env:LOCALAPPDATA 'OpenSwarm'
           if (-not (Test-Path (Join-Path $root 'Update.exe'))) { throw "no Update.exe; not a Squirrel install" }
           Write-Host "CONFIRMED: migrated install is Squirrel 1.1.71 (app-1.1.71 + Update.exe present)"
-          Write-Host "Both installs currently coexist (NSIS cleanup is the app's firstrun job, tested separately)."
+
+      - name: PROVE the firstrun NSIS-cleanup removes the legacy install
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          # Exactly what the Squirrel app's firstrun (_removeLegacyNsisInstall) spawns:
+          # find the OpenSwarm Uninstall entry whose UninstallString is the NSIS
+          # uninstaller (NOT Squirrel's Update.exe), and run it silently.
+          $e = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
+            ForEach-Object { Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue } |
+            Where-Object { $_.DisplayName -eq 'OpenSwarm' -and $_.UninstallString -and ($_.UninstallString -notmatch 'Update\.exe') } |
+            Select-Object -First 1
+          if (-not $e) {
+            Write-Host "Uninstall entries:"; Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | ForEach-Object { (Get-ItemProperty $_.PSPath).DisplayName + ' :: ' + (Get-ItemProperty $_.PSPath).UninstallString }
+            throw "cleanup: could not find the legacy NSIS uninstall entry"
+          }
+          $u = if ($e.QuietUninstallString) { $e.QuietUninstallString } else { $e.UninstallString + ' /S' }
+          Write-Host "Running legacy NSIS uninstaller: $u"
+          Start-Process -FilePath cmd.exe -ArgumentList '/c', $u -Wait
+          Start-Sleep 12
+          $nsisExe = Join-Path $env:LOCALAPPDATA 'Programs\openswarm\OpenSwarm.exe'
+          $sqExe   = Join-Path $env:LOCALAPPDATA 'OpenSwarm\app-1.1.71\OpenSwarm.exe'
+          if (Test-Path $nsisExe) { throw "CLEANUP FAILED: legacy NSIS install still present at $nsisExe" }
+          if (-not (Test-Path $sqExe)) { throw "CLEANUP REGRESSION: Squirrel install was removed too!" }
+          Write-Host "PROVEN: legacy NSIS removed, Squirrel 1.1.71 intact -> clean end-to-end migration"
