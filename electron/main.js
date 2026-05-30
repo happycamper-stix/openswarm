@@ -1288,7 +1288,10 @@ function setupAutoUpdater() {
     // Squirrel.Windows fetches its RELEASES feed from GH /latest/download/. The
     // built-in autoUpdater has no autoDownload/allowPrerelease/allowDowngrade knobs.
     try {
-      autoUpdater.setFeedURL({ url: 'https://github.com/openswarm-ai/openswarm/releases/latest/download/' });
+      // ISOLATED UPDATE-TEST FEED (squirrel-updatetest branch only): points at a
+      // dedicated prerelease so it can't disturb production's releases/latest. The
+      // update mechanism is byte-identical; only the URL differs. Do NOT merge.
+      autoUpdater.setFeedURL({ url: 'https://github.com/openswarm-ai/openswarm/releases/download/v0.0.0-squirrel-updatetest/' });
     } catch (err) {
       console.warn('[updater] Squirrel setFeedURL failed:', err && err.message);
       return;

@@ -22,7 +22,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - squirrel
+      - squirrel-updatetest
 
 permissions:
   contents: read
@@ -125,11 +125,11 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: openswarm-windows-squirrel-x64
-          # Squirrel output lives in dist\squirrel-windows\ (Setup.exe + RELEASES).
-          # Skip the ~556MB full nupkg: it's only for differential updates, not the
-          # install-and-feel test, and it doubles the artifact download.
+          # Squirrel output: Setup.exe + RELEASES + the full nupkg. The auto-updater
+          # downloads the nupkg, so the update-test feed needs it published alongside.
           path: |
             electron/dist/squirrel-windows/*.exe
+            electron/dist/squirrel-windows/*.nupkg
             electron/dist/squirrel-windows/RELEASES
           if-no-files-found: error
           retention-days: 14
