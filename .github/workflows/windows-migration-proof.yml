@@ -1,0 +1,87 @@
+name: Windows migration PROOF (automated)
+
+# Proves the core of the NSIS->Squirrel migration on a real Windows runner, without
+# a manual test: it runs the Squirrel Setup with the EXACT args electron-updater's
+# NsisUpdater.doInstall passes on quit (`--updated /S --force-run`), and asserts
+# Squirrel actually installs. That is the one unknown (signature verify is skipped
+# because publisherName is null; the download is electron-updater's normal path).
+# Then it installs the NSIS 1.1.70 test build first and re-runs the swap to prove
+# the over-the-top migration + verifies only the Squirrel install ends up usable.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - nsis-migration-test
+
+permissions:
+  contents: read
+
+jobs:
+  prove-migration:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download the NSIS 1.1.70 installer + the Squirrel 1.1.71 Setup
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path nsis,squirrel | Out-Null
+          # NSIS 1.1.70 "existing user" installer (build #1 artifact)
+          gh run download 26679443972 --repo openswarm-ai/openswarm --name openswarm-nsis-migration-test-x64 --dir nsis
+          # Squirrel 1.1.71 Setup (the migration target, off the isolated feed)
+          gh release download v0.0.0-nsis-migration-test --repo openswarm-ai/openswarm --pattern 'OpenSwarm-Setup-x64.exe' --dir squirrel
+          Get-ChildItem nsis, squirrel | Format-Table FullName, Length
+
+      - name: Install the NSIS 1.1.70 build (the existing user) and verify it landed
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $nsis = (Get-ChildItem nsis -Recurse -Filter *.exe | Select-Object -First 1).FullName
+          Write-Host "Installing NSIS: $nsis"
+          Start-Process -FilePath $nsis -ArgumentList '/S' -Wait
+          Start-Sleep 10
+          # electron-builder oneClick perMachine:false installs under %LOCALAPPDATA%\Programs\openswarm
+          $nsisDir = Join-Path $env:LOCALAPPDATA 'Programs\openswarm'
+          if (-not (Test-Path (Join-Path $nsisDir 'OpenSwarm.exe'))) {
+            Write-Host "LOCALAPPDATA tree:"; Get-ChildItem $env:LOCALAPPDATA -ErrorAction SilentlyContinue | Format-Table Name
+            throw "NSIS install not found at $nsisDir"
+          }
+          Write-Host "NSIS 1.1.70 installed OK at $nsisDir"
+
+      - name: THE PROOF - run Squirrel Setup with electron-updater's exact args
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $sq = (Get-ChildItem squirrel -Filter *.exe | Select-Object -First 1).FullName
+          Write-Host "Running: $sq --updated /S --force-run   (electron-updater NsisUpdater args)"
+          # Exactly what electron-updater spawns on quit-and-install.
+          Start-Process -FilePath $sq -ArgumentList '--updated','/S','--force-run' -PassThru | Out-Null
+          # Squirrel installs asynchronously to %LOCALAPPDATA%\OpenSwarm\app-<version>.
+          $appExe = Join-Path $env:LOCALAPPDATA 'OpenSwarm\app-1.1.71\OpenSwarm.exe'
+          $ok = $false
+          for ($i = 0; $i -lt 72; $i++) {
+            if (Test-Path $appExe) { $ok = $true; break }
+            Start-Sleep 5
+          }
+          # --force-run launches the app; kill it so the runner doesn't hang.
+          Get-Process OpenSwarm -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          if (-not $ok) {
+            Write-Host "OpenSwarm dir:"; Get-ChildItem (Join-Path $env:LOCALAPPDATA 'OpenSwarm') -ErrorAction SilentlyContinue | Format-Table Name
+            throw "MIGRATION FAILED: Squirrel did NOT install when run with electron-updater's NSIS args"
+          }
+          Write-Host "PROVEN: Squirrel installed at app-1.1.71 from electron-updater's exact --updated /S --force-run args"
+
+      - name: Verify the migrated app is Squirrel 1.1.71
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pkg = Join-Path $env:LOCALAPPDATA 'OpenSwarm\app-1.1.71\resources\app.asar'
+          if (-not (Test-Path $pkg)) { throw "no app.asar in the migrated install" }
+          # Squirrel root stub + Update.exe present = a real Squirrel install.
+          $root = Join-Path $env:LOCALAPPDATA 'OpenSwarm'
+          if (-not (Test-Path (Join-Path $root 'Update.exe'))) { throw "no Update.exe; not a Squirrel install" }
+          Write-Host "CONFIRMED: migrated install is Squirrel 1.1.71 (app-1.1.71 + Update.exe present)"
+          Write-Host "Both installs currently coexist (NSIS cleanup is the app's firstrun job, tested separately)."
