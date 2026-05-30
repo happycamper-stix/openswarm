@@ -1,0 +1,76 @@
+name: Windows NSIS migration-test build (throwaway)
+
+# Builds a SIGNED NSIS 1.1.70 whose electron-updater is pointed at the isolated
+# v0.0.0-nsis-migration-test feed (see the setFeedURL override on this branch).
+# Used to verify the NSIS->Squirrel migration handoff end-to-end on a real Windows
+# box without touching production. Push-triggered, artifact-only, --publish never.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - nsis-migration-test
+
+permissions:
+  contents: read
+
+jobs:
+  build-nsis-mig:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      AZURE_TENANT_ID:            ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_CLIENT_ID:            ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_CLIENT_SECRET:        ${{ secrets.AZURE_CLIENT_SECRET }}
+      AZURE_SIGNING_ENDPOINT:     ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+      AZURE_SIGNING_ACCOUNT:      ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+      AZURE_SIGNING_CERT_PROFILE: ${{ secrets.AZURE_SIGNING_CERT_PROFILE }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.18.1'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install Microsoft.Trusted.Signing.Client (dlib for signtool)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dlibDir = Join-Path $env:GITHUB_WORKSPACE 'trusted-signing-client'
+          New-Item -ItemType Directory -Force -Path $dlibDir | Out-Null
+          nuget install Microsoft.Trusted.Signing.Client -Version 1.0.60 -OutputDirectory $dlibDir -ExcludeVersion
+          $dlib = Join-Path $dlibDir 'Microsoft.Trusted.Signing.Client\bin\x64\Azure.CodeSigning.Dlib.dll'
+          if (-not (Test-Path $dlib)) { throw "Azure.CodeSigning.Dlib.dll not found" }
+          "AZURE_SIGNING_DLIB=$dlib" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Locate signtool.exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $c = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin' -Recurse -Filter 'signtool.exe' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match '\\x64\\signtool\.exe$' } | Sort-Object FullName -Descending
+          if (-not $c) { throw "signtool.exe not found" }
+          "SIGNTOOL_PATH=$($c[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Build SIGNED NSIS (no publish)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GOOGLE_OAUTH_CLIENT_ID:     ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          pwsh -NoProfile -File scripts\build-app-win.ps1 -Sign
+          if ($LASTEXITCODE -ne 0) { throw "build failed ($LASTEXITCODE)" }
+      - name: Report installer signing
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $setup = 'electron\dist\OpenSwarm-Setup-x64.exe'
+          if (-not (Test-Path $setup)) { throw "no NSIS installer at $setup" }
+          node scripts/ci/verify-signature.js --target $setup
+      - name: Upload NSIS migration-test installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: openswarm-nsis-migration-test-x64
+          path: electron/dist/OpenSwarm-Setup-x64.exe
+          if-no-files-found: error
+          retention-days: 14

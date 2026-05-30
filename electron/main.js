@@ -1265,6 +1265,12 @@ function setupAutoUpdater() {
   autoUpdater.allowPrerelease = false;
   // Lets us un-ship a bad release: re-flip GH 'latest' to an older one and users hop back to it.
   autoUpdater.allowDowngrade = true;
+  // TEST ONLY (nsis-migration-test branch): point electron-updater at the isolated
+  // migration-test feed instead of production releases/latest, so the NSIS->Squirrel
+  // handoff can be verified without touching real users. Do NOT merge.
+  try {
+    autoUpdater.setFeedURL({ provider: 'generic', url: 'https://github.com/openswarm-ai/openswarm/releases/download/v0.0.0-nsis-migration-test/' });
+  } catch (_) {}
 
   autoUpdater.on('update-available', (info) => {
     console.log(`Update available: ${info.version}`);
